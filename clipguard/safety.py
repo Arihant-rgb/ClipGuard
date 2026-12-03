@@ -80,6 +80,12 @@ def host_is_private(host: str) -> bool:
     ):
         return True
     try:
+        literal_ip = ipaddress.ip_address(host.split("%")[0])
+        mapped = getattr(literal_ip, "ipv4_mapped", None)
+        return _ip_is_blocked(literal_ip) or (mapped is not None and _ip_is_blocked(mapped))
+    except ValueError:
+        pass
+    try:
         infos = socket.getaddrinfo(host, None)
     except socket.gaierror:
         return True
