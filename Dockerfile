@@ -7,7 +7,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
     HF_HOME=/opt/hf
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    ffmpeg clamav fonts-dejavu-core ca-certificates \
+    ffmpeg clamav fonts-dejavu-core ca-certificates libatomic1 \
     && rm -rf /var/lib/apt/lists/*
 
 # Virus signatures baked into the image. Build FAILS if the update fails (no silent "no signatures").
