@@ -379,18 +379,18 @@ class TestBrowserAndVideoTools(WorkspaceTestCase):
             V.create_diagram("Bad", [], "d.png")
 
         # Test create_diagram (stub PIL if Pillow isn't installed on host)
-        pil_mod = sys.modules.get("PIL")
-        if importlib.util.find_spec("PIL") is None:
+        has_pil = importlib.util.find_spec("PIL") is not None
+        if not has_pil:
             pil_pkg = types.ModuleType("PIL")
             img_mod = types.ModuleType("PIL.Image")
             draw_mod = types.ModuleType("PIL.ImageDraw")
             font_mod = types.ModuleType("PIL.ImageFont")
             fake_img = mock.MagicMock()
             fake_img.save.side_effect = lambda p, _fmt: Path(p).write_bytes(b"PNG")
-            img_mod.new.return_value = fake_img
-            draw_mod.Draw.return_value = mock.MagicMock()
-            font_mod.truetype.return_value = mock.MagicMock()
-            font_mod.load_default.return_value = mock.MagicMock()
+            img_mod.new = mock.MagicMock(return_value=fake_img)
+            draw_mod.Draw = mock.MagicMock(return_value=mock.MagicMock())
+            font_mod.truetype = mock.MagicMock(return_value=mock.MagicMock())
+            font_mod.load_default = mock.MagicMock(return_value=mock.MagicMock())
             pil_pkg.Image = img_mod
             pil_pkg.ImageDraw = draw_mod
             pil_pkg.ImageFont = font_mod
@@ -401,7 +401,7 @@ class TestBrowserAndVideoTools(WorkspaceTestCase):
         try:
             diag_res = V.create_diagram("Combining Like Terms", ["ax^2", "+ bx^2", "= cx^2"], "math1.png")
         finally:
-            if pil_mod is None and importlib.util.find_spec("PIL") is None:
+            if not has_pil:
                 for k in ("PIL", "PIL.Image", "PIL.ImageDraw", "PIL.ImageFont"):
                     sys.modules.pop(k, None)
         self.assertIn("OK: assets", diag_res)
