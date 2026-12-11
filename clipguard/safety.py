@@ -3,7 +3,6 @@ import json
 import socket
 import subprocess
 import time
-from functools import lru_cache
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -44,16 +43,31 @@ def safe_path(p, *, must_exist=False, allow=("input", "assets", "output")) -> Pa
     return path
 
 
-def out_path(name: str) -> Path:
-    """Validate a plain output filename and return its non-existing path in output/."""
+def out_path(name: str, allowed_exts: set[str] | None = None, allow_overwrite: bool = False) -> Path:
+    """Validate a plain output filename and return its path in output/."""
     if any(x in name for x in ("/", "\\", "..")) or not name:
         raise ValueError("Output must be a plain file name like clip1.mp4")
-    if Path(name).suffix.lower() not in C.ALL_EXT:
-        raise ValueError(f"Output extension must be one of {sorted(C.ALL_EXT)}")
+    exts = allowed_exts if allowed_exts is not None else C.ALL_EXT
+    if Path(name).suffix.lower() not in exts:
+        raise ValueError(f"Output extension must be one of {sorted(exts)}")
     dst = C.OUTPUT / name
-    if dst.exists():
+    if dst.exists() and not allow_overwrite:
         raise FileExistsError("That output name already exists. Choose a new name.")
     C.OUTPUT.mkdir(parents=True, exist_ok=True)
+    return dst
+
+
+def asset_path(name: str, allowed_exts: set[str] | None = None) -> Path:
+    """Validate a plain asset filename and return its non-existing path in assets/."""
+    if any(x in name for x in ("/", "\\", "..")) or not name:
+        raise ValueError("Asset output must be a plain file name like diagram1.png")
+    exts = allowed_exts if allowed_exts is not None else C.ALLOWED_EXT["image"]
+    if Path(name).suffix.lower() not in exts:
+        raise ValueError(f"Asset extension must be one of {sorted(exts)}")
+    dst = C.ASSETS / name
+    if dst.exists():
+        raise FileExistsError("That asset name already exists. Choose a new name.")
+    C.ASSETS.mkdir(parents=True, exist_ok=True)
     return dst
 
 
@@ -71,30 +85,35 @@ def _ip_is_blocked(ip) -> bool:
     )
 
 
-@lru_cache(maxsize=2048)
-def host_is_private(host: str) -> bool:
-    """Return True if host resolves to a private, local, or unresolvable address."""
+def _check_host_dns(host: str) -> tuple[bool, bool]:
+    """Return (is_private, dns_failed) for a hostname or IP literal."""
     host = (host or "").lower().strip("[]")
     if not host or host in ("localhost", "host.docker.internal") or host.endswith(
         (".local", ".internal", ".localhost")
     ):
-        return True
+        return True, False
     try:
         literal_ip = ipaddress.ip_address(host.split("%")[0])
         mapped = getattr(literal_ip, "ipv4_mapped", None)
-        return _ip_is_blocked(literal_ip) or (mapped is not None and _ip_is_blocked(mapped))
+        return (_ip_is_blocked(literal_ip) or (mapped is not None and _ip_is_blocked(mapped))), False
     except ValueError:
         pass
     try:
         infos = socket.getaddrinfo(host, None)
     except socket.gaierror:
-        return True
+        return True, True
     for info in infos:
         ip = ipaddress.ip_address(info[4][0].split("%")[0])
         mapped = getattr(ip, "ipv4_mapped", None)
         if _ip_is_blocked(ip) or (mapped is not None and _ip_is_blocked(mapped)):
-            return True
-    return False
+            return True, False
+    return False, False
+
+
+def host_is_private(host: str) -> bool:
+    """Return True if host resolves to a private, local, or unresolvable address."""
+    is_priv, _dns_failed = _check_host_dns(host)
+    return is_priv
 
 
 _approved = set(C.SEED_DOMAINS)
@@ -107,12 +126,15 @@ def domain_ok(host: str) -> bool:
 
 
 def check_url(url: str, ask: bool = True) -> str:
-    """Return the host if allowed, else raise PermissionError. May prompt the user for new domains."""
+    """Return the host if allowed, else raise PermissionError/ConnectionError."""
     u = urlparse(url)
     if u.scheme not in ("http", "https"):
         raise PermissionError("Only http/https URLs are allowed")
     host = (u.hostname or "").lower()
-    if host_is_private(host):
+    is_priv, dns_failed = _check_host_dns(host)
+    if dns_failed:
+        raise ConnectionError(f"DNS lookup failed for {host}; check container internet/DNS")
+    if is_priv:
         raise PermissionError("Internal/private addresses are blocked")
     if domain_ok(host):
         return host
