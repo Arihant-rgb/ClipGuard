@@ -3,9 +3,11 @@
 A fully local, sandboxed AI video editor. Give it a video, tell it what you want in plain English, and it edits with FFmpeg, browses the web inside a locked-down container, safely downloads memes / clips / images / audio, and uses them in your edit. The only AI is your own Ollama model. No cloud, no API keys.
 
 ## Features
-- Edit by chat: trim, join, remove silences, speed, captions, stickers, background music
-- Transcribe speech locally (Whisper) and cut by what is said
-- Browse and search the web from inside a sandbox
+- Edit by chat: trim, join, smooth `xfade` transitions, remove silences, speed, captions, stickers, background music
+- Transcribe speech locally (Whisper), generate `.srt` subtitles, and burn styled subtitles onto video
+- Generate custom pictorial step-by-step diagram cards (`create_diagram`) for math/explainer overlays
+- Export editable multi-track **Shotcut (`.mlt`)** project files (`build_shotcut_project`) with relative workspace paths
+- Search & browse safely from inside a sandbox (`search_media` via Wikimedia Commons, Openverse, and Internet Archive + Playwright browser)
 - Safe downloads: you approve each file, it is scanned (ClamAV), validated, re-encoded, and cleaned
 - Cannot access anything on your computer except one workspace folder
 - Everything is logged; everything is free and open source
