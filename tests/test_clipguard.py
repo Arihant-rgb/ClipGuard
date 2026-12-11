@@ -60,14 +60,12 @@ class WorkspaceTestCase(unittest.TestCase):
             d.mkdir(parents=True, exist_ok=True)
         S._approved = set(C.SEED_DOMAINS)
         S._denied = set()
-        S.host_is_private.cache_clear()
 
     def tearDown(self):
         for k, v in self.orig.items():
             setattr(C, k, v)
         S._approved = set(C.SEED_DOMAINS)
         S._denied = set()
-        S.host_is_private.cache_clear()
         self.td.cleanup()
 
 
@@ -327,10 +325,119 @@ class TestBrowserAndVideoTools(WorkspaceTestCase):
         self.assertIn("textfile=", " ".join(seen_cmd[0]))
         self.assertNotIn("A:B'C;D", " ".join(seen_cmd[0]))
 
+    def test_dns_failure_raises_connection_error_not_private_block(self):
+        with mock.patch("clipguard.safety.socket.getaddrinfo", side_effect=socket.gaierror("DNS down")):
+            with self.assertRaisesRegex(ConnectionError, "DNS lookup failed"):
+                S.check_url("https://freesound.org/song.mp3")
+
+    def test_search_media_filters_svg_and_wraps_untrusted(self):
+        with self.assertRaises(ValueError):
+            B.search_media("music", kind="exe")
+
+        def fake_get_json(url, params=None, timeout=15):
+            if "openverse.org/v1/audio" in url:
+                return {"results": [{"title": "Chill Track", "url": "https://cdn.freesound.org/previews/1.mp3", "filetype": "mp3"}]}
+            if "openverse.org/v1/images" in url:
+                return {"results": [{"title": "SVG Skip", "url": "https://upload.wikimedia.org/a.svg", "filetype": "svg"}]}
+            return {"response": {"docs": []}}
+
+        with mock.patch("clipguard.tools.browser._http_get_json", side_effect=fake_get_json):
+            res = B.search_media("chill", kind="audio")
+        self.assertIn(B.START, res)
+        self.assertIn("https://cdn.freesound.org/previews/1.mp3", res)
+        self.assertNotIn(".svg", res)
+
+    def test_subtitles_diagram_xfade_and_shotcut_project(self):
+        clip = C.INPUT / "dms.mp4"
+        clip.write_bytes(b"v")
+        clip2 = C.INPUT / "dms2.mp4"
+        clip2.write_bytes(b"v2")
+
+        fake_seg = types.SimpleNamespace(start=0.5, end=2.25, text=" Add ax squared and bx squared ")
+        fake_whisper = mock.MagicMock()
+        fake_whisper.transcribe.return_value = ([fake_seg], None)
+        with mock.patch("clipguard.tools.video._get_whisper", return_value=fake_whisper):
+            srt_res = V.generate_subtitles("input/dms.mp4", "dms.srt")
+        self.assertIn("1 subtitle segments", srt_res)
+        srt_text = (C.OUTPUT / "dms.srt").read_text(encoding="utf-8")
+        self.assertIn("00:00:00,500 --> 00:00:02,250", srt_text)
+        self.assertIn("Add ax squared and bx squared", srt_text)
+
+        ff_cmds = []
+
+        def fake_ff(args, timeout=1800):
+            ff_cmds.append(args)
+            Path(args[-1]).write_bytes(b"rendered")
+
+        with mock.patch("clipguard.tools.video._ff", side_effect=fake_ff):
+            with mock.patch("clipguard.tools.video._duration", return_value=5.0):
+                sub_out = V.burn_subtitles("input/dms.mp4", "output/dms.srt", "dms_sub.mp4")
+        self.assertIn("OK: output", sub_out)
+        self.assertIn("subtitles=", " ".join(ff_cmds[0]))
+
+        with self.assertRaises(ValueError):
+            V.create_diagram("Bad", [], "d.png")
+
+        # Test create_diagram (stub PIL if Pillow isn't installed on host)
+        pil_mod = sys.modules.get("PIL")
+        if importlib.util.find_spec("PIL") is None:
+            pil_pkg = types.ModuleType("PIL")
+            img_mod = types.ModuleType("PIL.Image")
+            draw_mod = types.ModuleType("PIL.ImageDraw")
+            font_mod = types.ModuleType("PIL.ImageFont")
+            fake_img = mock.MagicMock()
+            fake_img.save.side_effect = lambda p, _fmt: Path(p).write_bytes(b"PNG")
+            img_mod.new.return_value = fake_img
+            draw_mod.Draw.return_value = mock.MagicMock()
+            font_mod.truetype.return_value = mock.MagicMock()
+            font_mod.load_default.return_value = mock.MagicMock()
+            pil_pkg.Image = img_mod
+            pil_pkg.ImageDraw = draw_mod
+            pil_pkg.ImageFont = font_mod
+            sys.modules["PIL"] = pil_pkg
+            sys.modules["PIL.Image"] = img_mod
+            sys.modules["PIL.ImageDraw"] = draw_mod
+            sys.modules["PIL.ImageFont"] = font_mod
+        try:
+            diag_res = V.create_diagram("Combining Like Terms", ["ax^2", "+ bx^2", "= cx^2"], "math1.png")
+        finally:
+            if pil_mod is None and importlib.util.find_spec("PIL") is None:
+                for k in ("PIL", "PIL.Image", "PIL.ImageDraw", "PIL.ImageFont"):
+                    sys.modules.pop(k, None)
+        self.assertIn("OK: assets", diag_res)
+        self.assertTrue((C.ASSETS / "math1.png").exists())
+
+        with mock.patch("clipguard.tools.video._ff", side_effect=fake_ff):
+            with mock.patch("clipguard.tools.video._duration", return_value=4.0):
+                with mock.patch("clipguard.tools.video._has_audio", return_value=True):
+                    xf_res = V.xfade_concat(["input/dms.mp4", "input/dms2.mp4"], "smooth.mp4", transition="wipeleft", duration=0.5)
+        self.assertIn("OK: output", xf_res)
+        self.assertIn("xfade=transition=wipeleft", " ".join(ff_cmds[-1]))
+
+        aud = C.ASSETS / "bg.m4a"
+        aud.write_bytes(b"a")
+        with mock.patch("clipguard.tools.video._duration", return_value=20.0):
+            mlt_res = V.build_shotcut_project(
+                "input/dms.mp4",
+                "dms_edit.mlt",
+                overlays=[{"file": "assets/math1.png", "start": 2.0, "end": 6.0, "x": 760, "y": 40, "w": 480, "h": 270}],
+                audio_track="assets/bg.m4a",
+                audio_volume=0.5,
+                title_text="Combining Like Terms",
+                subtitles="output/dms.srt",
+            )
+        self.assertIn("OK: output", mlt_res)
+        mlt_xml = (C.OUTPUT / "dms_edit.mlt").read_text(encoding="utf-8")
+        self.assertIn("../input/dms.mp4", mlt_xml)
+        self.assertIn("../assets/math1.png", mlt_xml)
+        self.assertIn("../assets/bg.m4a", mlt_xml)
+        self.assertIn("dms.srt", mlt_xml)
+        self.assertIn("qtblend", mlt_xml)
+
 
 class TestAgentLoop(WorkspaceTestCase):
     def test_tools_match_registry_and_markers_match_prompt(self):
-        self.assertEqual(len(M.TOOLS), 18)
+        self.assertEqual(len(M.TOOLS), 24)
         self.assertEqual(len(M.TOOLS), len(M.REGISTRY))
         self.assertIn("<<<UNTRUSTED_WEB_CONTENT", M.SYSTEM)
         self.assertIn(B.END, M.SYSTEM)

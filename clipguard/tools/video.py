@@ -483,13 +483,12 @@ def create_diagram(title: str, steps: list[str], output: str = "diagram.png", th
         output: NEW plain .png filename saved in assets/, e.g. math_step1.png
         theme: dark or light
     """
-    from PIL import Image, ImageDraw
-
     if not steps or len(steps) > 5:
         raise ValueError("steps must contain 1 to 5 items")
     if theme not in ("dark", "light"):
         raise ValueError("theme must be dark or light")
     dst = asset_path(output, allowed_exts={".png"})
+    from PIL import Image, ImageDraw
 
     W, H = 1280, 720
     if theme == "dark":
