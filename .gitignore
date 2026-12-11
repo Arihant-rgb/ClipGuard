@@ -7,8 +7,9 @@ __pycache__/
 venv/
 .pytest_cache/
 
-# Local reference PDF
+# Local reference PDF and sample media
 videoAI.pdf
+dms.mp4
 
 # ClipGuard runtime workspace folders
 input/

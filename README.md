@@ -47,6 +47,7 @@ A fully local, sandboxed AI video editor. Give it a video, tell it what you want
    You: add the caption "WAIT FOR IT" at the top
    ```
 4. Results appear in `ai-workspace\output\`. Downloaded media is in `ai-workspace\assets\`. Logs are in `ai-workspace\logs\actions.jsonl`.
+5. **Optional Shotcut Live Preview:** Open a second PowerShell window and run `./watch_shotcut.ps1` (or `./watch_shotcut.ps1 -Replace` for single-window reload). Whenever ClipGuard generates a `.mlt` project in `output\`, Shotcut opens it automatically while the AI stays safely inside Docker.
 
 When it wants to download a file or visit a new website it will ask `Allow? [y/N]`.
 Read the URL before you press `y`.
